@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve Workbench Explorer Sort.
+Thanks for helping improve Workbench Explorer Sort Enhanced.
 
 ## Before opening a pull request
 

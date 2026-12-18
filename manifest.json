@@ -1,10 +1,10 @@
 {
-  "id": "workbench-explorer-sort",
-  "name": "Workbench Explorer Sort",
-  "version": "1.0.1",
+  "id": "workbench-explorer-sort-enhanced",
+  "name": "Workbench Explorer Sort Enhanced",
+  "version": "1.1.0",
   "minAppVersion": "1.13.0",
-  "description": "Sort file explorer folders by name, created time, or modified time.",
-  "author": "IvyYang1999",
-  "authorUrl": "https://github.com/IvyYang1999",
+  "description": "フォルダごとに名前・作成日時・更新日時で並べ替え。起動時の自動復元と日本語に対応。Per-folder File Explorer sorting with reliable startup restore.",
+  "author": "IvyYang1999 (fork: cozy51)",
+  "authorUrl": "https://github.com/cozy51/obsidian-workbench-explorer-sort-enhanced",
   "isDesktopOnly": true
 }

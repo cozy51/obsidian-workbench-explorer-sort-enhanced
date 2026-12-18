@@ -1,7 +1,9 @@
 import {
   App,
+  debounce,
   getLanguage,
   Menu,
+  normalizePath as normalizeVaultPath,
   Notice,
   Plugin,
   PluginSettingTab,
@@ -12,6 +14,13 @@ import {
   TFolder,
 } from "obsidian";
 import {
+  ExplorerSortManager,
+  EXPLORER_VIEW_TYPE,
+  type ViewRegistry,
+} from "./explorer";
+import { getText, type UiText } from "./i18n";
+import {
+  hasRuleOnPath,
   normalizePath,
   removeRulePaths,
   remapRulePaths,
@@ -20,142 +29,64 @@ import {
   type SortMode,
   type SortRule,
 } from "./rules";
-import { compareItems as compareSortableItems, type SortableItem } from "./sorting";
+import {
+  compareItems as compareSortableItems,
+  getNodeStats,
+  type SortableItem,
+} from "./sorting";
 
 /* ═══════════════════════════════════════════════════════════════════════
-   Types
+   Types / constants
    ═══════════════════════════════════════════════════════════════════════ */
 
 interface FileTreeItem {
   file: TAbstractFile;
 }
 
-type GetSortedFolderItems = (
-  this: FileExplorerView,
-  folder: TFolder
-) => FileTreeItem[];
-
-interface FileExplorerView {
-  getSortedFolderItems: GetSortedFolderItems;
-  requestSort(): void;
+interface InternalApp {
+  viewRegistry?: ViewRegistry;
+  plugins?: { enabledPlugins?: Set<string> };
 }
 
-interface FileExplorerPrototype {
-  getSortedFolderItems: GetSortedFolderItems;
-}
-
-/* ═══════════════════════════════════════════════════════════════════════
-   Constants
-   ═══════════════════════════════════════════════════════════════════════ */
-
-const DEFAULT_SETTINGS: PluginSettings = { rules: {} };
-
-type Locale = "en" | "zh";
-
-const MODE_LABELS: Record<Locale, Record<SortMode, string>> = {
-  en: {
-    "name-asc": "Name A → Z",
-    "name-desc": "Name Z → A",
-    "ctime-desc": "Created time New → Old",
-    "ctime-asc": "Created time Old → New",
-    "mtime-desc": "Modified time New → Old",
-    "mtime-asc": "Modified time Old → New",
-  },
-  zh: {
-    "name-asc": "名称 A → Z",
-    "name-desc": "名称 Z → A",
-    "ctime-desc": "创建时间 新 → 旧",
-    "ctime-asc": "创建时间 旧 → 新",
-    "mtime-desc": "修改时间 新 → 旧",
-    "mtime-asc": "修改时间 旧 → 新",
-  },
-};
-
-const TEXT: Record<
-  Locale,
-  {
-    sortRules: string;
-    name: string;
-    createdTime: string;
-    modifiedTime: string;
-    ascName: string;
-    descName: string;
-    newestFirst: string;
-    oldestFirst: string;
-    clearRule: string;
-    clearedRule: (folder: string) => string;
-    setRule: (folder: string, label: string) => string;
-    settingsDesc: string;
-    discordCommunity: string;
-    settingsHelp: string;
-    configuredRules: string;
-    noRules: string;
-    noRulesDesc: string;
-    removeRule: string;
-    saveFailed: string;
-    vaultRoot: string;
-  }
-> = {
-  en: {
-    sortRules: "Sort rules",
-    name: "Name",
-    createdTime: "Created time",
-    modifiedTime: "Modified time",
-    ascName: "Ascending A → Z",
-    descName: "Descending Z → A",
-    newestFirst: "New → Old",
-    oldestFirst: "Old → New",
-    clearRule: "Clear sort rule",
-    clearedRule: (folder) => `Cleared sort rule: ${folder}`,
-    setRule: (folder, label) => `Sort rule: ${folder} → ${label}`,
-    settingsDesc: "Right-click a folder → Sort rules to set how that folder is sorted.",
-    discordCommunity: "Discord community",
-    settingsHelp: "Set rules from the File Explorer",
-    configuredRules: "Folder rules",
-    noRules: "No folder rules yet",
-    noRulesDesc: "Right-click a folder in the File Explorer to add one.",
-    removeRule: "Remove rule",
-    saveFailed: "Could not save folder rules.",
-    vaultRoot: "Vault root",
-  },
-  zh: {
-    sortRules: "排序规则",
-    name: "名称",
-    createdTime: "创建时间",
-    modifiedTime: "修改时间",
-    ascName: "正序 A → Z",
-    descName: "倒序 Z → A",
-    newestFirst: "新 → 旧",
-    oldestFirst: "旧 → 新",
-    clearRule: "清除排序规则",
-    clearedRule: (folder) => `已清除排序规则：${folder}`,
-    setRule: (folder, label) => `排序规则：${folder} → ${label}`,
-    settingsDesc: "右键文件夹 → 排序规则，可设置该文件夹的排序方式。",
-    discordCommunity: "Discord 社区",
-    settingsHelp: "从文件列表设置规则",
-    configuredRules: "文件夹规则",
-    noRules: "尚无文件夹规则",
-    noRulesDesc: "在文件列表中右键文件夹即可添加。",
-    removeRule: "移除规则",
-    saveFailed: "无法保存文件夹规则。",
-    vaultRoot: "库根目录",
-  },
-};
+/** Plugin id of the original plugin this fork migrates settings from. */
+const LEGACY_PLUGIN_ID = "workbench-explorer-sort";
+/** Coalesces bursts of file events / rule changes into one re-sort. */
+const SORT_DEBOUNCE_MS = 100;
 
 /* ═══════════════════════════════════════════════════════════════════════
    Plugin
    ═══════════════════════════════════════════════════════════════════════ */
 
 export default class WorkbenchExplorerSortPlugin extends Plugin {
-  settings: PluginSettings = DEFAULT_SETTINGS;
-  private unpatchExplorer: (() => void) | null = null;
+  settings: PluginSettings = { rules: {} };
   private settingsMutation: Promise<void> = Promise.resolve();
+  private layoutReady = false;
+  private explorer: ExplorerSortManager | null = null;
+  private readonly queueSort = debounce(
+    () => this.explorer?.requestSortAll(),
+    SORT_DEBOUNCE_MS,
+    true
+  );
 
   /* ── Lifecycle ─────────────────────────────────────────────────────── */
 
   async onload(): Promise<void> {
+    // Settings must be loaded before the explorer is patched, otherwise the
+    // first render would run without rules.
     await this.loadSettings();
     this.addSettingTab(new SortSettingTab(this.app, this));
+
+    this.explorer = new ExplorerSortManager(
+      {
+        getLeaves: () => this.app.workspace.getLeavesOfType(EXPLORER_VIEW_TYPE),
+        setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+        clearTimeout: (id) => window.clearTimeout(id),
+        warn: (message) => console.warn(`[${this.manifest.id}] ${message}`),
+      },
+      (folder, items) => this.sortFolderItems(folder, items)
+    );
+    // Patch explorer views at construction time, before their first render.
+    this.explorer.hookViewFactory((this.app as unknown as InternalApp).viewRegistry);
 
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) =>
@@ -167,45 +98,64 @@ export default class WorkbenchExplorerSortPlugin extends Plugin {
         if (files.length > 0) this.addSortMenu(menu, files[0]);
       })
     );
-
-    this.registerEvent(this.app.vault.on("create", () => this.triggerSort()));
-    this.registerEvent(
-      this.app.vault.on("rename", async (file, oldPath) => {
-        if (file instanceof TFolder) {
-          await this.updateRules((rules) =>
-            remapRulePaths(rules, oldPath, file.path)
-          );
-        }
-        this.triggerSort();
-      })
-    );
-    this.registerEvent(
-      this.app.vault.on("delete", async (file) => {
-        if (file instanceof TFolder) {
-          await this.updateRules((rules) => removeRulePaths(rules, file.path));
-        }
-        this.triggerSort();
-      })
-    );
+    this.registerVaultEvents();
 
     this.app.workspace.onLayoutReady(() => {
-      this.patchFileExplorer();
-      this.triggerSort();
+      this.layoutReady = true;
+      this.explorer?.sync();
+      // Explorer opened/closed, workspace layout loaded, deferred view loaded.
+      this.registerEvent(
+        this.app.workspace.on("layout-change", () => this.explorer?.sync())
+      );
+      this.warnIfLegacyPluginEnabled();
     });
   }
 
   onunload(): void {
-    this.unpatchExplorer?.();
-    this.unpatchExplorer = null;
+    this.queueSort.cancel();
+    this.explorer?.dispose();
+    this.explorer = null;
   }
+
+  /* ── Settings ──────────────────────────────────────────────────────── */
 
   async loadSettings(): Promise<void> {
     const stored: unknown = await this.loadData();
     this.settings = sanitizeSettings(stored);
+    if (stored === null || stored === undefined) {
+      await this.migrateLegacySettings();
+    }
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  /**
+   * First run only: imports rules from the original plugin's data.json so
+   * users can switch to this fork without reconfiguring their folders.
+   */
+  private async migrateLegacySettings(): Promise<void> {
+    const path = normalizeVaultPath(
+      `${this.app.vault.configDir}/plugins/${LEGACY_PLUGIN_ID}/data.json`
+    );
+    try {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists(path))) return;
+      const legacy = sanitizeSettings(JSON.parse(await adapter.read(path)));
+      const count = Object.keys(legacy.rules).length;
+      if (count === 0) return;
+      this.settings = legacy;
+      await this.saveSettings();
+      new Notice(text().migratedRules(count));
+    } catch (error) {
+      console.warn(`[${this.manifest.id}] Could not import legacy settings`, error);
+    }
+  }
+
+  private warnIfLegacyPluginEnabled(): void {
+    const enabled = (this.app as unknown as InternalApp).plugins?.enabledPlugins;
+    if (enabled?.has(LEGACY_PLUGIN_ID)) new Notice(text().legacyPluginEnabled, 10000);
   }
 
   private updateRules(
@@ -223,6 +173,54 @@ export default class WorkbenchExplorerSortPlugin extends Plugin {
     return operation;
   }
 
+  /* ── Vault events ──────────────────────────────────────────────────── */
+
+  private registerVaultEvents(): void {
+    // Vault events fired while Obsidian is still indexing files at startup are
+    // ignored: the explorer is sorted once in onLayoutReady instead.
+    this.registerEvent(
+      this.app.vault.on("create", (file) => {
+        if (this.layoutReady) this.sortIfAffected(file.path);
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("modify", (file) => {
+        // Content changes only matter for modified-time rules.
+        if (this.layoutReady) {
+          this.sortIfAffected(file.path, (rule) => rule.mode.startsWith("mtime"));
+        }
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", async (file) => {
+        if (file instanceof TFolder) {
+          await this.updateRules((rules) => removeRulePaths(rules, file.path));
+        }
+        if (this.layoutReady) this.sortIfAffected(file.path);
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", async (file, oldPath) => {
+        if (file instanceof TFolder) {
+          await this.updateRules((rules) => remapRulePaths(rules, oldPath, file.path));
+        }
+        if (this.layoutReady) {
+          this.sortIfAffected(file.path);
+          this.sortIfAffected(oldPath);
+        }
+      })
+    );
+  }
+
+  /** Queues a re-sort when `path` lies in a folder that has a matching rule. */
+  private sortIfAffected(
+    path: string,
+    predicate?: (rule: SortRule) => boolean
+  ): void {
+    const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    if (hasRuleOnPath(this.settings.rules, parent, predicate)) this.queueSort();
+  }
+
   /* ── Rule management ───────────────────────────────────────────────── */
 
   async setRule(folderPath: string, rule: SortRule): Promise<void> {
@@ -230,7 +228,7 @@ export default class WorkbenchExplorerSortPlugin extends Plugin {
       ...rules,
       [normalizePath(folderPath)]: rule,
     }));
-    this.triggerSort();
+    this.queueSort();
   }
 
   async clearRule(folderPath: string): Promise<void> {
@@ -241,7 +239,16 @@ export default class WorkbenchExplorerSortPlugin extends Plugin {
       delete next[key];
       return next;
     });
-    this.triggerSort();
+    this.queueSort();
+  }
+
+  /* ── Sorting ───────────────────────────────────────────────────────── */
+
+  private sortFolderItems(folder: unknown, items: unknown[]): unknown[] {
+    if (!(folder instanceof TFolder)) return items;
+    const rule = this.settings.rules[normalizePath(folder.path)];
+    if (!rule || !items.every(isFileTreeItem)) return items;
+    return sortFileTreeItems(items, rule);
   }
 
   /* ── Right-click menu ──────────────────────────────────────────────── */
@@ -325,7 +332,7 @@ export default class WorkbenchExplorerSortPlugin extends Plugin {
     folderPath: string,
     current: SortRule | undefined,
     mode: SortMode,
-    label = modeLabel(mode)
+    label: string
   ) {
     menu.addItem((item) =>
       item
@@ -333,61 +340,20 @@ export default class WorkbenchExplorerSortPlugin extends Plugin {
         .setChecked(current?.mode === mode)
         .onClick(async () => {
           await this.setRule(folderPath, { mode });
-          new Notice(text().setRule(displayFolder(folderPath), modeLabel(mode)));
+          new Notice(text().setRule(displayFolder(folderPath), text().modes[mode]));
         })
     );
-  }
-
-  /* ── File Explorer patching ────────────────────────────────────────── */
-
-  private patchFileExplorer(): void {
-    if (this.unpatchExplorer) return;
-
-    const view = this.getExplorerView();
-    if (!view) return;
-
-    const candidate: unknown = Object.getPrototypeOf(view);
-    if (!isFileExplorerPrototype(candidate)) return;
-    const proto = candidate;
-    const original = proto.getSortedFolderItems;
-    const getRule = (folderPath: string): SortRule | undefined =>
-      this.settings.rules[normalizePath(folderPath)];
-    const replacement: GetSortedFolderItems = function (
-      this: FileExplorerView,
-      folder: TFolder
-    ): FileTreeItem[] {
-      const items = original.call(this, folder);
-      const rule = getRule(folder.path);
-      if (!rule) return items;
-      return sortFileTreeItems(items, rule);
-    };
-    proto.getSortedFolderItems = replacement;
-
-    this.unpatchExplorer = () => {
-      if (proto.getSortedFolderItems === replacement) {
-        proto.getSortedFolderItems = original;
-      }
-    };
-  }
-
-  private getExplorerView(): FileExplorerView | null {
-    const leaf = this.app.workspace.getLeavesOfType("file-explorer")[0];
-    const view: unknown = leaf?.view;
-    return isFileExplorerView(view) ? view : null;
-  }
-
-  private triggerSort(): void {
-    this.patchFileExplorer();
-    const view = this.getExplorerView();
-    if (view) {
-      view.requestSort();
-    }
   }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
    Standalone helpers
    ═══════════════════════════════════════════════════════════════════════ */
+
+/** UI text in Obsidian's display language (Japanese, otherwise English). */
+function text(): UiText {
+  return getText(getLanguage());
+}
 
 function displayFolder(path: string): string {
   return path || text().vaultRoot;
@@ -398,35 +364,13 @@ function extractSubmenu(item: unknown): Menu | null {
   return typeof c.setSubmenu === "function" ? c.setSubmenu() : null;
 }
 
-function isFileExplorerView(value: unknown): value is FileExplorerView {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Record<string, unknown>;
+function isFileTreeItem(value: unknown): value is FileTreeItem {
   return (
-    typeof candidate.getSortedFolderItems === "function" &&
-    typeof candidate.requestSort === "function"
+    typeof value === "object" &&
+    value !== null &&
+    (value as { file?: unknown }).file instanceof TAbstractFile
   );
 }
-
-function isFileExplorerPrototype(
-  value: unknown
-): value is FileExplorerPrototype {
-  if (typeof value !== "object" || value === null) return false;
-  return typeof (value as Record<string, unknown>).getSortedFolderItems === "function";
-}
-
-function locale(): Locale {
-  return getLanguage().toLowerCase().startsWith("zh") ? "zh" : "en";
-}
-
-function text() {
-  return TEXT[locale()];
-}
-
-function modeLabel(mode: SortMode): string {
-  return MODE_LABELS[locale()][mode];
-}
-
-/* ── Sorting ─────────────────────────────────────────────────────────── */
 
 function sortFileTreeItems(
   items: FileTreeItem[],
@@ -439,27 +383,16 @@ function sortFileTreeItems(
 }
 
 function toSortable(file: TAbstractFile, idx: number): SortableItem {
-  const stats = getStats(file);
+  const stats =
+    file instanceof TFile || file instanceof TFolder
+      ? getNodeStats(file)
+      : { ctime: 0, mtime: 0 };
   return {
     name: file.name,
     ctime: stats.ctime,
     mtime: stats.mtime,
     originalIndex: idx,
   };
-}
-
-function getStats(file: TAbstractFile): { ctime: number; mtime: number } {
-  if (file instanceof TFile)
-    return { ctime: file.stat.ctime, mtime: file.stat.mtime };
-  if (file instanceof TFolder) {
-    const cs = file.children.map(getStats);
-    if (cs.length === 0) return { ctime: 0, mtime: 0 };
-    return {
-      ctime: Math.min(...cs.map((s) => s.ctime || Infinity)),
-      mtime: Math.max(...cs.map((s) => s.mtime || 0)),
-    };
-  }
-  return { ctime: 0, mtime: 0 };
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -485,7 +418,7 @@ class SortSettingTab extends PluginSettingTab {
         ? [{ name: labels.noRules, desc: labels.noRulesDesc }]
         : rules.map(([folder, rule]) => ({
             name: displayFolder(folder),
-            desc: modeLabel(rule.mode),
+            desc: labels.modes[rule.mode],
             render: (setting) => {
               setting.addExtraButton((button) =>
                 button
@@ -502,14 +435,6 @@ class SortSettingTab extends PluginSettingTab {
     return [
       { name: labels.settingsHelp, desc: labels.settingsDesc },
       { type: "group", heading: labels.configuredRules, items },
-      {
-        name: labels.discordCommunity,
-        action: () => window.open("https://discord.gg/TFtHmsHY8T", "_blank", "noopener"),
-      },
-      {
-        name: "Telegram",
-        action: () => window.open("https://t.me/+j7UDYJ7osoA5YWFl", "_blank", "noopener"),
-      },
     ];
   }
 }

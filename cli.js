@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const PLUGIN_ID = "workbench-explorer-sort";
+const PLUGIN_ID = "workbench-explorer-sort-enhanced";
 const DATA_PATH = path.join(".obsidian", "plugins", PLUGIN_ID, "data.json");
 const VALID_MODES = new Set([
   "name-asc",
@@ -106,7 +106,7 @@ function die(message) {
 }
 
 function printHelp() {
-  console.log(`Workbench Explorer Sort CLI
+  console.log(`Workbench Explorer Sort Enhanced CLI
 
 Usage:
   workbench-sort list [--vault <path>]

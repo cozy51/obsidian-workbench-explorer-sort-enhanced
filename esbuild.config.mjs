@@ -6,7 +6,7 @@ const prod = process.argv[2] !== "--watch";
 
 const context = await esbuild.context({
   banner: {
-    js: "/* Workbench Explorer Sort */",
+    js: "/* Workbench Explorer Sort Enhanced — fork of Workbench Explorer Sort (MIT) © IvyYang1999 */",
   },
   entryPoints: ["main.ts"],
   bundle: true,
