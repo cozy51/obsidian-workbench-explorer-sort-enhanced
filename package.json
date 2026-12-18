@@ -1,8 +1,8 @@
 {
-  "name": "obsidian-workbench-explorer-sort",
-  "version": "1.0.1",
+  "name": "obsidian-workbench-explorer-sort-enhanced",
+  "version": "1.1.0",
   "private": true,
-  "description": "Direct, rule-based sorting for the file explorer.",
+  "description": "Per-folder File Explorer sorting with reliable startup restore and Japanese UI (fork of Workbench Explorer Sort).",
   "main": "main.js",
   "bin": {
     "workbench-sort": "cli.js"
@@ -10,9 +10,10 @@
   "scripts": {
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs",
     "dev": "node esbuild.config.mjs --watch",
-    "lint": "eslint main.ts rules.ts sorting.ts tests",
+    "lint": "eslint main.ts rules.ts sorting.ts explorer.ts i18n.ts tests/*.ts",
     "test": "node --import tsx --test tests/*.test.ts",
-    "check": "npm run lint && npm test && npm run build"
+    "check": "npm run lint && npm test && npm run build && npm run smoke",
+    "smoke": "node tests/smoke.cjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

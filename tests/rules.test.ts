@@ -5,6 +5,7 @@ import {
   removeRulePaths,
   remapRulePaths,
   sanitizeRules,
+  sanitizeSettings,
   type SortRule,
 } from "../rules.ts";
 
@@ -55,4 +56,26 @@ void test("removeRulePaths removes only the folder rule and descendants", () => 
     ),
     { Projects2: byModified }
   );
+});
+
+void test("hasRuleOnPath checks the folder and all ancestors", async () => {
+  const { hasRuleOnPath } = await import("../rules.ts");
+  const rules = { Projects: byModified, "": byName };
+  assert.equal(hasRuleOnPath(rules, "Projects/Active/Deep"), true);
+  assert.equal(hasRuleOnPath({ Projects: byModified }, "Other"), false);
+  assert.equal(hasRuleOnPath({ Projects: byModified }, "Projects2"), false);
+  assert.equal(hasRuleOnPath({ "": byName }, ""), true);
+  assert.equal(
+    hasRuleOnPath({ Projects: byName }, "Projects/a", (r) => r.mode.startsWith("mtime")),
+    false
+  );
+});
+
+void test("settings saved by the original plugin load unchanged", () => {
+  const legacy = JSON.parse(
+    '{"rules":{"Journal":{"mode":"ctime-desc"},"/Projects/":{"mode":"name-asc"}}}'
+  ) as unknown;
+  assert.deepEqual(sanitizeSettings(legacy), {
+    rules: { Journal: { mode: "ctime-desc" }, Projects: { mode: "name-asc" } },
+  });
 });

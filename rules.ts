@@ -93,3 +93,23 @@ function isSortMode(value: unknown): value is SortMode {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+/**
+ * Returns true when `path` itself or any of its ancestor folders (including
+ * the vault root) has a rule accepted by `predicate`. Used to skip
+ * unnecessary re-sorts on file events.
+ */
+export function hasRuleOnPath(
+  rules: Record<string, SortRule>,
+  path: string,
+  predicate: (rule: SortRule) => boolean = () => true
+): boolean {
+  let current = normalizePath(path);
+  for (;;) {
+    const rule = rules[current];
+    if (rule && predicate(rule)) return true;
+    if (!current) return false;
+    const slash = current.lastIndexOf("/");
+    current = slash === -1 ? "" : current.slice(0, slash);
+  }
+}
