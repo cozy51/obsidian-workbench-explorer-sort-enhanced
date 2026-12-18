@@ -179,16 +179,17 @@ export class ExplorerSortManager {
   }
 
   /**
-   * Patches the shared prototype (covers every explorer instance, including
-   * ones created later) and, if another plugin installed an own-property
-   * override on this instance, that override too.
+   * Patches the shared prototype only. This covers every explorer instance,
+   * including ones created later, and keeps the rule-based order at the
+   * innermost layer: plugins that override `getSortedFolderItems` on the
+   * instance (e.g. Folder Limit Enhanced, which truncates the list and adds
+   * "show more" rows) call through to the prototype and post-process an
+   * already sorted list. Wrapping their instance override as well would
+   * re-sort their output and move their extra rows.
    */
   private patchView(view: ExplorerView): void {
     const proto: unknown = Object.getPrototypeOf(view);
     if (isPatchable(proto)) this.patchTarget(proto);
-    if (Object.prototype.hasOwnProperty.call(view, "getSortedFolderItems")) {
-      this.patchTarget(view as unknown as Record<string, unknown>);
-    }
   }
 
   private patchTarget(target: Record<string, unknown>): void {

@@ -127,7 +127,10 @@ class ExplorerView {
     this.sortCount = 0;
   }
   getSortedFolderItems(folder) {
-    return folder.children.map((file) => ({ file }));
+    const rows = folder.children.map((file) => ({ file }));
+    // Simulates a row that is not a direct child (e.g. added by another plugin).
+    if (folder.__extra) rows.splice(1, 0, { file: folder, marker: "foreign" });
+    return rows;
   }
   requestSort() {
     this.sortCount++;
@@ -196,6 +199,31 @@ const names = (view) =>
   leaves = [{ view }, { view: second }];
   await workspace.trigger("layout-change");
   assert.deepEqual(names(second), ["b.md", "c.md", "a.md"]);
+
+  // 4b. Folder Limit Enhanced style instance override: truncates the sorted
+  //     list and adds "show more" rows whose `file` is the folder itself.
+  const limited = app.viewRegistry.viewByType["file-explorer"]({});
+  const proto = Object.getPrototypeOf(limited);
+  limited.getSortedFolderItems = function (folder) {
+    const sorted = Reflect.get(proto, "getSortedFolderItems", this).call(this, folder);
+    return [{ file: folder, toggle: "top" }, ...sorted.slice(0, 2), { file: folder, toggle: "bottom" }];
+  };
+  leaves = [{ view }, { view: second }, { view: limited }];
+  await workspace.trigger("layout-change");
+  const rows = limited.getSortedFolderItems(journal);
+  assert.deepEqual(
+    rows.map((row) => row.toggle ?? row.file.name),
+    ["top", "b.md", "c.md", "bottom"],
+    "toggle rows stay at top/bottom, truncation sees the rule order"
+  );
+  // Foreign rows inside the native list keep their slot; only children move.
+  journal.__extra = true;
+  assert.deepEqual(
+    view.getSortedFolderItems(journal).map((row) => row.marker ?? row.file.name),
+    ["b.md", "foreign", "c.md", "a.md"]
+  );
+  delete journal.__extra;
+  leaves = [{ view }, { view: second }];
 
   // 5. Modifying a file in a folder with an mtime rule re-sorts (debounced).
   const before = view.sortCount;
