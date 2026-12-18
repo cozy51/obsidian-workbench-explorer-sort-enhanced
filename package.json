@@ -1,6 +1,6 @@
 {
   "name": "obsidian-workbench-explorer-sort-enhanced",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Per-folder File Explorer sorting with reliable startup restore and Japanese UI (fork of Workbench Explorer Sort).",
   "main": "main.js",

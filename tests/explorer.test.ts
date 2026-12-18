@@ -225,17 +225,30 @@ void test("dispose keeps another plugin's wrapper working", () => {
   assert.deepEqual(view.getSortedFolderItems(["a", "b"]), ["a", "b", "extra"]);
 });
 
-void test("instance-level overrides from other plugins are also sorted", () => {
+void test("instance overrides from other plugins post-process the sorted list", () => {
+  // Mirrors Folder Limit Enhanced: an own-property override that reads the
+  // prototype method at call time, truncates, and adds top/bottom rows.
   const View = makeViewClass();
   const host = new FakeHost();
   const view = new View();
-  const protoMethod = View.prototype.getSortedFolderItems;
+  const proto = View.prototype;
   view.getSortedFolderItems = function (folder: unknown) {
-    return protoMethod.call(this, folder).filter((item) => item !== "hidden");
+    const sorted = proto.getSortedFolderItems.call(this, folder);
+    return ["▼ more", ...sorted.slice(0, 2), "▲ more"];
   };
   host.leaves = [{ view }];
-  new ExplorerSortManager(host, reverse).sync();
+  const manager = new ExplorerSortManager(host, reverse);
+  manager.sync();
 
-  assert.deepEqual(view.getSortedFolderItems(["a", "hidden", "b"]), ["b", "a"]);
+  assert.deepEqual(
+    view.getSortedFolderItems(["a", "b", "c"]),
+    ["▼ more", "c", "b", "▲ more"],
+    "sorted once, before truncation; extra rows stay at top and bottom"
+  );
+  assert.ok(Object.prototype.hasOwnProperty.call(view, "getSortedFolderItems"));
+
+  manager.dispose();
+  assert.deepEqual(view.getSortedFolderItems(["a", "b", "c"]), ["▼ more", "a", "b", "▲ more"]);
 });
+
 /* eslint-enable @typescript-eslint/unbound-method -- end of file */

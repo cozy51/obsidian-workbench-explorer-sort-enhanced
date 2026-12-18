@@ -247,8 +247,8 @@ export default class WorkbenchExplorerSortPlugin extends Plugin {
   private sortFolderItems(folder: unknown, items: unknown[]): unknown[] {
     if (!(folder instanceof TFolder)) return items;
     const rule = this.settings.rules[normalizePath(folder.path)];
-    if (!rule || !items.every(isFileTreeItem)) return items;
-    return sortFileTreeItems(items, rule);
+    if (!rule) return items;
+    return sortChildRows(folder, items, rule);
   }
 
   /* ── Right-click menu ──────────────────────────────────────────────── */
@@ -364,22 +364,39 @@ function extractSubmenu(item: unknown): Menu | null {
   return typeof c.setSubmenu === "function" ? c.setSubmenu() : null;
 }
 
-function isFileTreeItem(value: unknown): value is FileTreeItem {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    (value as { file?: unknown }).file instanceof TAbstractFile
-  );
-}
-
-function sortFileTreeItems(
-  items: FileTreeItem[],
+/**
+ * Sorts the rows that represent direct children of `folder`. Any other row
+ * (e.g. a "show more" row added by another plugin) keeps its position, so the
+ * plugin never reorders content it does not own.
+ */
+function sortChildRows(
+  folder: TFolder,
+  items: unknown[],
   rule: SortRule
-): FileTreeItem[] {
-  return items
+): unknown[] {
+  const slots: number[] = [];
+  const rows: FileTreeItem[] = [];
+  items.forEach((item, index) => {
+    if (isChildRow(item, folder)) {
+      slots.push(index);
+      rows.push(item);
+    }
+  });
+  if (rows.length < 2) return items;
+
+  const sorted = rows
     .map((item, idx) => ({ item, s: toSortable(item.file, idx) }))
     .sort((a, b) => compareSortableItems(a.s, b.s, rule.mode))
     .map(({ item }) => item);
+  const result = items.slice();
+  slots.forEach((slot, i) => (result[slot] = sorted[i]));
+  return result;
+}
+
+function isChildRow(value: unknown, folder: TFolder): value is FileTreeItem {
+  if (typeof value !== "object" || value === null) return false;
+  const file = (value as { file?: unknown }).file;
+  return file instanceof TAbstractFile && file.parent === folder;
 }
 
 function toSortable(file: TAbstractFile, idx: number): SortableItem {
