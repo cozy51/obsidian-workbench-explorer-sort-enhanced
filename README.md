@@ -41,7 +41,16 @@ Obsidian 標準の並び順に戻すには **並べ替えルール → 並べ替
 
 ## インストール
 
-このフォークはコミュニティプラグインには登録されていません。手動でインストールしてください。
+このフォークはコミュニティプラグインには登録されていません。BRAT または手動でインストールしてください。
+
+### BRAT（自動更新に対応）
+
+1. コミュニティプラグインから [BRAT](https://github.com/TfTHacker/obsidian42-brat) をインストールして有効にします。
+2. コマンドパレットで BRAT の **Add a beta plugin** 系のコマンドを実行し、`cozy51/obsidian-workbench-explorer-sort-enhanced` を追加します。バージョンは **Latest version** を選びます（特定のバージョンを選ぶと固定され、更新されません）。
+
+以降は BRAT の更新確認コマンド、または BRAT の設定で有効にした起動時の自動更新で、新しいリリースに更新されます。手動でインストール済みの場合も、同じ手順で追加すれば BRAT で更新できます（並べ替えルールは維持されます）。
+
+### 手動
 
 1. [最新リリース](https://github.com/cozy51/obsidian-workbench-explorer-sort-enhanced/releases/latest) から `main.js`、`manifest.json`、`styles.css` をダウンロードします。
 2. 次のフォルダを作成し、3 つのファイルを入れます。
@@ -51,8 +60,6 @@ Obsidian 標準の並び順に戻すには **並べ替えルール → 並べ替
    ```
 
 3. Obsidian を再起動し、**設定 → コミュニティプラグイン** で **Workbench Explorer Sort Enhanced** を有効にします。
-
-[BRAT](https://github.com/TfTHacker/obsidian42-brat) を使う場合は、リポジトリ `cozy51/obsidian-workbench-explorer-sort-enhanced` を追加してください。
 
 ### 元のプラグインからの移行
 
@@ -124,7 +131,12 @@ npm run check   # lint・テスト・ビルド・スモークテスト
 npm run dev     # 監視ビルド
 ```
 
-`v` を付けないバージョン番号のタグ（例：`1.1.0`）を push すると、GitHub Actions がビルド・テストを行い、`main.js`・`manifest.json`・`styles.css` を GitHub Releases に登録します。
+### リリース
+
+1. `manifest.json`・`package.json`・`package-lock.json` のバージョンを上げ、`versions.json` と `CHANGELOG.md` に追記します（バージョンに `v` は付けません）。
+2. `main` にマージします。
+
+`manifest.json` のバージョンが未リリースなら、GitHub Actions がビルド・テストを行い、同名のタグと GitHub Releases を作成して `main.js`・`manifest.json`・`styles.css` を登録します。BRAT はこのリリースを取得します。リリース済みのバージョンなら何もしません。バージョン番号のタグを push するか、Actions の **Release** を `main` で手動実行してもリリースできます。
 
 ## ライセンス
 
